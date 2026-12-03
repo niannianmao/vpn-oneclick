@@ -11,6 +11,7 @@
 | `ssserver.go` | 自研服务端源码：AES-128-GCM、HKDF-SHA1、SS AEAD 分块协议、TCP 转发 |
 | `ssserver_test.go` | 单元测试：分块加解密往返、AAD 校验、nonce 自增、目标地址解析 |
 | `install.sh` | 一键编译/安装、生成配置与订阅服务，输出 Clash 订阅链接 |
+| `status.sh` | 随时查看当前连接信息（等同安装完成时打印的内容） |
 | `uninstall.sh` | 一键停止服务并清理所有安装产生的文件 |
 | `bin/` | 已交叉编译好的 amd64 / arm64 / armv7 静态二进制，可跳过服务器上的 Go 编译 |
 
@@ -80,7 +81,8 @@ CGO_ENABLED=0 GOOS=linux GOARCH=amd64 GO111MODULE=off \
 ## 服务管理
 
 ```bash
-systemctl status vpn-ss vpn-subscription   # 查看状态
+sudo bash status.sh                        # 查看当前连接信息（订阅链接、节点链接等）
+systemctl status vpn-ss vpn-subscription   # 查看服务运行状态
 systemctl restart vpn-ss                   # 重启节点
 journalctl -u vpn-ss -f                    # 查看日志
 ```
