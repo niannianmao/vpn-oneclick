@@ -1,6 +1,10 @@
 // ssserver.go
 // 自研轻量级 Shadowsocks AEAD (AES-128-GCM) TCP 服务端。
 // 仅使用 Go 标准库，不依赖任何第三方开源项目。
+// 协议与 go-shadowsocks2 / Clash 等标准客户端完全兼容：
+//   - 长度字段与载荷分别独立 AEAD 加密，各带 16 字节 tag
+//   - 全程 AAD 为 nil，salt 仅用于 HKDF 派生子密钥
+//   - 收发两个方向各自发送 salt、各自派生密钥、各自维护 nonce
 //
 // 编译: CGO_ENABLED=0 GO111MODULE=off go build -ldflags="-s -w" -o ssserver ssserver.go
 // 运行: ./ssserver -port 8388 -password YOUR_PASSWORD
@@ -27,10 +31,11 @@ import (
 )
 
 const (
-	tagSize   = 16
-	saltSize  = 16 // AES-128 密钥长度
-	keySize   = 16
-	chunkSize = 8192
+	tagSize         = 16
+	saltSize        = 16 // AES-128 密钥长度
+	keySize         = 16
+	payloadSizeMask = 0x3FFF // 16383, 单个 record 明文长度上限
+	chunkSize       = payloadSizeMask
 )
 
 // masterKey 由密码派生：MD5(password)，取前 16 字节作为 AES-128 密钥。
@@ -65,6 +70,15 @@ func subKey(salt, key []byte) []byte {
 	return hkdfExpand(hkdfExtract(salt, key), []byte("ss-subkey"), keySize)
 }
 
+// makeAEAD 用 salt 派生子密钥并构造 AES-128-GCM。
+func makeAEAD(salt, key []byte) (cipher.AEAD, error) {
+	block, err := aes.NewCipher(subKey(salt, key))
+	if err != nil {
+		return nil, err
+	}
+	return cipher.NewGCM(block)
+}
+
 // nonce 按小端方式自增。
 func incNonce(n []byte) {
 	for i := 0; i < len(n); i++ {
@@ -75,54 +89,54 @@ func incNonce(n []byte) {
 	}
 }
 
-// readChunk 读取并解密一个 AEAD 数据块。
-// 前 2 字节是加密后的长度，其后是密文与 16 字节 tag。
-// 利用 GCM 的 CTR keystream 先解出明文长度，再读取完整块并校验 tag。
-func readChunk(r io.Reader, aead cipher.AEAD, nonce []byte, aad []byte) ([]byte, error) {
-	var encLen [2]byte
-	if _, err := io.ReadFull(r, encLen[:]); err != nil {
+// writeRecord 写入一个标准 SS AEAD record：
+//   [Seal(2字节长度)] [Seal(载荷)]
+// 长度和载荷各自独立加密，AAD 均为 nil，nonce 各递增一次。
+func writeRecord(w io.Writer, aead cipher.AEAD, nonce []byte, data []byte) error {
+	if len(data) == 0 || len(data) > payloadSizeMask {
+		return errors.New("invalid record payload size")
+	}
+	var lengthBuf [2]byte
+	binary.BigEndian.PutUint16(lengthBuf[:], uint16(len(data)))
+
+	encLen := aead.Seal(nil, nonce, lengthBuf[:], nil)
+	incNonce(nonce)
+	encPayload := aead.Seal(nil, nonce, data, nil)
+	incNonce(nonce)
+
+	if _, err := w.Write(encLen); err != nil {
+		return err
+	}
+	_, err := w.Write(encPayload)
+	return err
+}
+
+// readRecord 读取并解密一个标准 SS AEAD record，返回明文载荷。
+func readRecord(r io.Reader, aead cipher.AEAD, nonce []byte) ([]byte, error) {
+	encLen := make([]byte, 2+tagSize)
+	if _, err := io.ReadFull(r, encLen); err != nil {
 		return nil, err
 	}
-
-	// 用全 0 明文加密得到前 2 字节 keystream（AAD 不影响 keystream）。
-	zero := make([]byte, 2)
-	ksFull := aead.Seal(nil, nonce, zero, nil)
-	plainLen := int(binary.BigEndian.Uint16([]byte{
-		encLen[0] ^ ksFull[0],
-		encLen[1] ^ ksFull[1],
-	}))
-
-	rest := make([]byte, plainLen+tagSize)
-	if _, err := io.ReadFull(r, rest); err != nil {
-		return nil, err
-	}
-
-	ciphertext := make([]byte, 0, 2+plainLen+tagSize)
-	ciphertext = append(ciphertext, encLen[:]...)
-	ciphertext = append(ciphertext, rest...)
-
-	plain, err := aead.Open(nil, nonce, ciphertext, aad)
+	plainLen, err := aead.Open(nil, nonce, encLen, nil)
 	if err != nil {
 		return nil, err
 	}
 	incNonce(nonce)
-	return plain[2:], nil
-}
-
-// writeChunk 加密并写入一个 AEAD 数据块。
-func writeChunk(w io.Writer, aead cipher.AEAD, nonce []byte, data []byte, aad []byte) error {
-	if len(data) > 65535 {
-		return errors.New("chunk too large")
+	size := int(binary.BigEndian.Uint16(plainLen[:2])) & payloadSizeMask
+	if size == 0 {
+		return []byte{}, nil
 	}
-	plain := make([]byte, 2+len(data))
-	binary.BigEndian.PutUint16(plain[:2], uint16(len(data)))
-	copy(plain[2:], data)
-	ciphertext := aead.Seal(nil, nonce, plain, aad)
-	if _, err := w.Write(ciphertext); err != nil {
-		return err
+
+	encPayload := make([]byte, size+tagSize)
+	if _, err := io.ReadFull(r, encPayload); err != nil {
+		return nil, err
+	}
+	payload, err := aead.Open(nil, nonce, encPayload, nil)
+	if err != nil {
+		return nil, err
 	}
 	incNonce(nonce)
-	return nil
+	return payload, nil
 }
 
 // parseTarget 解析 SS 请求头: atyp + addr + port + payload。
@@ -167,25 +181,33 @@ func parseTarget(b []byte) (string, []byte, error) {
 func handleConn(conn net.Conn, key []byte) {
 	defer conn.Close()
 
-	salt := make([]byte, saltSize)
-	if _, err := io.ReadFull(conn, salt); err != nil {
+	// 读方向：读取客户端 salt，派生解密密钥。
+	clientSalt := make([]byte, saltSize)
+	if _, err := io.ReadFull(conn, clientSalt); err != nil {
 		return
 	}
-
-	block, err := aes.NewCipher(subKey(salt, key))
+	readAEAD, err := makeAEAD(clientSalt, key)
 	if err != nil {
 		return
 	}
-	aead, err := cipher.NewGCM(block)
-	if err != nil {
-		return
-	}
-
 	readNonce := make([]byte, 12)
+
+	// 写方向：生成并发送服务端 salt，派生加密密钥。
+	serverSalt := make([]byte, saltSize)
+	if _, err := rand.Read(serverSalt); err != nil {
+		return
+	}
+	writeAEAD, err := makeAEAD(serverSalt, key)
+	if err != nil {
+		return
+	}
+	if _, err := conn.Write(serverSalt); err != nil {
+		return
+	}
 	writeNonce := make([]byte, 12)
 
-	// 首个数据块的 AAD 为 salt。
-	first, err := readChunk(conn, aead, readNonce, salt)
+	// 第一个 record 的载荷是目标地址 + 初始数据。
+	first, err := readRecord(conn, readAEAD, readNonce)
 	if err != nil {
 		return
 	}
@@ -209,7 +231,7 @@ func handleConn(conn net.Conn, key []byte) {
 	var wg sync.WaitGroup
 	wg.Add(2)
 
-	// 远端 -> 客户端：明文加密为 SS 数据块。
+	// 远端 -> 客户端：明文按 record 加密后写出。
 	go func() {
 		defer wg.Done()
 		defer conn.Close()
@@ -218,7 +240,7 @@ func handleConn(conn net.Conn, key []byte) {
 		for {
 			n, err := remote.Read(buf)
 			if n > 0 {
-				if e := writeChunk(conn, aead, writeNonce, buf[:n], nil); e != nil {
+				if e := writeRecord(conn, writeAEAD, writeNonce, buf[:n]); e != nil {
 					return
 				}
 			}
@@ -228,13 +250,13 @@ func handleConn(conn net.Conn, key []byte) {
 		}
 	}()
 
-	// 客户端 -> 远端：解密 SS 数据块后转发。
+	// 客户端 -> 远端：解密 record 后转发。
 	go func() {
 		defer wg.Done()
 		defer conn.Close()
 		defer remote.Close()
 		for {
-			data, err := readChunk(conn, aead, readNonce, nil)
+			data, err := readRecord(conn, readAEAD, readNonce)
 			if err != nil {
 				return
 			}
@@ -261,7 +283,6 @@ func main() {
 
 	key := masterKey(*password)
 
-	// 防止随机盐生成失败静默通过。
 	probe := make([]byte, saltSize)
 	if _, err := rand.Read(probe); err != nil {
 		log.Fatalf("crypto/rand unavailable: %v", err)
