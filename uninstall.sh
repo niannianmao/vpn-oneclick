@@ -15,7 +15,7 @@ error() { echo -e "${RED}[ERROR]${NC} $*" >&2; exit 1; }
 
 SS_DIR="/etc/vpn-oneclick"
 SUB_DIR="/opt/vpn-oneclick"
-BIN_PATH="/usr/local/bin/ssserver"
+BIN_PATH="/usr/local/bin/vpn-ssserver"
 SS_SERVICE="/etc/systemd/system/vpn-ss.service"
 SUB_SERVICE="/etc/systemd/system/vpn-subscription.service"
 

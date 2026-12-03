@@ -27,7 +27,7 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
 SS_DIR="/etc/vpn-oneclick"
 SUB_DIR="/opt/vpn-oneclick/subscription"
-BIN_PATH="/usr/local/bin/ssserver"
+BIN_PATH="/usr/local/bin/vpn-ssserver"
 SS_SERVICE="/etc/systemd/system/vpn-ss.service"
 SUB_SERVICE="/etc/systemd/system/vpn-subscription.service"
 SUB_PORT="${SUB_PORT:-9091}"
@@ -143,11 +143,7 @@ install_server() {
   [ -f "$SS_SOURCE" ] || error "找不到 Go 源码: $SS_SOURCE（请用 SS_SOURCE 指定，或提供 SS_BINARY）"
   install_go_if_needed
 
-  if [ -x "$BIN_PATH" ] && [ "${FORCE_REBUILD:-0}" != "1" ]; then
-    info "ssserver 已存在，跳过编译（FORCE_REBUILD=1 可强制重新编译）"
-    return
-  fi
-
+  # 总是重新安装，避免误用系统上已有的同名程序
   local tmp
   tmp=$(mktemp -d)
   cp "$SS_SOURCE" "${tmp}/ssserver.go"
