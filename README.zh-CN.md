@@ -17,6 +17,7 @@
 | `ssserver.go` | 自研服务端源码：AES-128-GCM、HKDF-SHA1、SS AEAD 分块协议、TCP 转发 |
 | `ssserver_test.go` | 单元测试：分块加解密往返、AAD 校验、nonce 自增、目标地址解析 |
 | `install.sh` | 一键编译/安装、生成配置与订阅服务，输出 Clash 订阅链接 |
+| `rules.yaml` | 默认 Clash 规则集（国内域名/IP 直连、常见国外域名走代理、广告 REJECT），代理组名为「年年自用」 |
 | `status.sh` | 随时查看当前连接信息（等同安装完成时打印的内容） |
 | `uninstall.sh` | 一键停止服务并清理所有安装产生的文件 |
 | `bin/` | 已交叉编译好的 amd64 / arm64 / armv7 静态二进制，可跳过服务器上的 Go 编译 |
@@ -52,6 +53,8 @@ Clash 订阅   : http://1.2.3.4:9091/clash.yaml
 ```
 
 ## 导入 Clash
+
+订阅以 `mode: rule` 生成，代理组名为「年年自用」（含本节点与 DIRECT）。`rules.yaml` 会作为默认规则集嵌入订阅：国内域名/IP 与私网地址走 DIRECT，常见国外服务走代理，广告域名 REJECT，最后 `MATCH,年年自用` 兜底。要自定义规则，编辑与 `install.sh` 同目录的 `rules.yaml` 后重新运行安装脚本即可。
 
 方式一（推荐）：Clash 客户端 → 订阅管理 → 添加订阅 → 粘贴 `Clash 订阅` 链接 → 启用。
 

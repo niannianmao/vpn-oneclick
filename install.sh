@@ -129,7 +129,12 @@ install_server() {
   if [ -n "$SS_BINARY" ]; then
     [ -f "$SS_BINARY" ] || error "SS_BINARY 指向的文件不存在: $SS_BINARY"
     info "使用指定二进制: $SS_BINARY"
-    install -m 755 "$SS_BINARY" "$BIN_PATH"
+    if [ "$(readlink -f "$SS_BINARY" 2>/dev/null)" = "$(readlink -f "$BIN_PATH" 2>/dev/null)" ]; then
+      info "二进制已是目标路径，跳过复制"
+      chmod 755 "$BIN_PATH"
+    else
+      install -m 755 "$SS_BINARY" "$BIN_PATH"
+    fi
     return
   fi
 
@@ -181,15 +186,27 @@ proxies:
     udp: false
 
 proxy-groups:
-  - name: "PROXY"
+  - name: "年年自用"
     type: select
     proxies:
       - "VPN-Node"
       - DIRECT
 
-rules:
-  - MATCH,PROXY
 EOF
+
+  # 附加初始化规则：优先使用脚本同目录的 rules.yaml，否则用最小规则兜底
+  RULES_FILE="${SCRIPT_DIR}/rules.yaml"
+  if [ -f "$RULES_FILE" ]; then
+    info "使用初始化规则: $RULES_FILE"
+    cat "$RULES_FILE" >> "${SUB_DIR}/clash.yaml"
+    echo "" >> "${SUB_DIR}/clash.yaml"
+  else
+    warn "未找到 rules.yaml，使用最小化默认规则"
+    cat >> "${SUB_DIR}/clash.yaml" <<'RULESEOF'
+rules:
+  - MATCH,年年自用
+RULESEOF
+  fi
 
   cat > "${SUB_DIR}/serve.sh" <<EOF
 #!/usr/bin/env bash

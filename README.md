@@ -17,6 +17,7 @@ This project uses a **custom-built Shadowsocks AEAD server** (`ssserver.go`). It
 | `ssserver.go` | Custom server source: AES-128-GCM, HKDF-SHA1, SS AEAD chunking, TCP relay |
 | `ssserver_test.go` | Unit tests: chunk encrypt/decrypt round-trip, AAD validation, nonce increment, target parsing |
 | `install.sh` | One-click compile/install, generates config and subscription service, prints the Clash subscription URL |
+| `rules.yaml` | Default Clash rule set (Chinese sites direct, common foreign sites proxied, ads rejected); proxy group named `年年自用` |
 | `status.sh` | Print current connection info (same as the output shown after installation) |
 | `uninstall.sh` | Stop the services and remove all installed files |
 | `bin/` | Prebuilt static binaries for amd64 / arm64 / armv7, skipping Go compilation on the server |
@@ -54,6 +55,8 @@ Clash 订阅   : http://1.2.3.4:9091/clash.yaml
 Meaning: public IP, node port, cipher, password, Clash subscription URL, and node link.
 
 ## Import into Clash
+
+The subscription is generated with `mode: rule` and a proxy group named `年年自用` (the node plus DIRECT). `rules.yaml` is embedded into the subscription as the default rule set: Chinese domains/IPs and private networks go DIRECT, common foreign services go through the proxy, ad domains are REJECTed, and `MATCH,年年自用` is the fallback. To customize the rules, edit `rules.yaml` in the same directory as `install.sh` and re-run the installer.
 
 Option 1 (recommended): Clash client → Subscription management → Add subscription → paste the `Clash 订阅` URL → enable.
 
